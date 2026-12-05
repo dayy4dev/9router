@@ -1,3 +1,23 @@
+# v0.6.0 (2026-12-05)
+
+## What Looks Different?
+
+- Two new providers, both routable from `/v1` as soon as they are linked:
+  - **FreePI** (`fp/`) — 29 models, including the free unlimited tier (Particle-1, DeepSeek V4.1 Flash, GLM 5.3 Flash, DeepSeek V4 Flash). Sign in with GitHub over device code, or paste an API key.
+    - FreePI serves one request per token, so the executor is queue-aware: it admits, waits and retries instead of letting a multi-account pool thrash. A full queue answers `429` with an honest `Retry-After`, and a `426` version rejection lifts `x-client-version` and retries once.
+    - A conversation is pinned to the account that started it for 24 hours. The pin survives restarts (stored in the `kv` table) and fails over cleanly when the owner is offline — without it, every turn of an existing thread answered `403 belongs to another free-pi account`.
+    - The usage panel shows queue pressure (running / waiting / reserved) plus daily credits, tokens and requests whenever the token is allowed to read `/me/stats`.
+    - The connection test is a 1-token completion, because `/me` answers `401` for CLI tokens even while chat completions work.
+  - **JetBrains AI (Grazie)** (`jb/`) — **gpt-6-luna**, 1.05M context, free unlimited on the Grazie Lite license.
+    - Login is PKCE on the fixed loopback port 62345 (the only redirect `junie-cli` accepts). The `id_token` is exchanged for a grazie-lite license JWT on connect and on every refresh.
+    - Requests are scrubbed to what upstream accepts: `max_tokens` → `max_completion_tokens`, `temperature` other than 1, `top_p` / `stop` / `logprobs` / Responses-API leftovers, empty tool arrays, and the `content: null` turns coding agents send.
+
+## What Got Fixed?
+
+- **Connect FreePI failed before it asked for a device code**: `/authorize` reported `flowType: device_code` but the OAuth modal's device-code list had no `freepi` entry, so the dialog stopped with "Provider freepi uses device-code login but is not wired in the OAuth modal device-code list".
+- **FreePI login could earn a hard rate limit**: the upstream asks for back-off with `retry_after` instead of `slow_down`. The value is now forwarded to the poll loop on both ends instead of being dropped.
+- **Rotation ignored thread ownership**: a `403 belongs to another free-pi account` now drops the stale pin and tries the next account without cooling the current one down, instead of locking a healthy token out of rotation.
+
 # Unreleased (2026-11-13)
 
 ## What Looks Different?
