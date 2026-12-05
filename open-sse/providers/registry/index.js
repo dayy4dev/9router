@@ -156,6 +156,7 @@ import p160 from "./zcode.js";
 import p161 from "./deepai.js";
 import p162 from "./freepi.js";
 import p164 from "./freepi-search.js";
+import p165 from "./gemini-free.js";
 import p163 from "./jetbrains.js";
 export default [
   p0,
@@ -315,5 +316,6 @@ export default [
   p161,
   p162,
   p164,
+  p165,
   p163,
 ];
