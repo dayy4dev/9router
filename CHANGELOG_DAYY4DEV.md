@@ -1,3 +1,16 @@
+# v0.6.4 (2026-12-05) · 1 commit
+
+## Features & Improvements
+
+- **FreePI Web Search (`fpsearch`)**: a keyless webSearch provider riding FreePI's MCP endpoint (`https://api.freepi.ai/mcp/web`) — JSON-RPC `tools/call` with no auth header, so it needs no connection row at all. Aliases `freepi-search` and `fp-search` resolve to it. The MCP tool answers a numbered plain-text list, so its normalizer parses titles/URLs/snippets out of that text and drops the leading "untrusted web content" note. Verified live: `POST /v1/search {"model":"fpsearch"}` → 200 with 3 real results.
+
+## What Got Fixed?
+
+- **Re-authorising the same FreePI account appended a duplicate connection**: when `/me/stats` was down the old flow returned `{}`, so the row landed with no email — the dedup key — and no later login could ever match it. Those rows showed as "connected but not detected" with the quota split across copies.
+  - `mapOwner`/`mapTokens` now fall back to the token's stable JWT `sub` (`freepi-user-<sub>`) and record `identitySource: handle | jwt-sub`; `/me/stats` is retried 3×/6s instead of 2×/4s.
+  - `createProviderConnection` derives identity from JWT claims centrally, and matches legacy email-less OAuth rows on the provider handle/subject, adopting the derived email so the next login dedupes normally.
+  - The OAuth callback now returns `reused` plus the connection `email`/`displayName`, so the modal can tell "already connected" from "nothing happened".
+
 # v0.6.3 (2026-12-05) · 1 commit
 
 ## What Got Fixed?
