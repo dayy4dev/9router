@@ -4,6 +4,8 @@ import { BedrockExecutor } from "./bedrock.js";
 import { GeminiCLIExecutor } from "./gemini-cli.js";
 import { GeminiWebExecutor } from "./gemini-web.js";
 import { GeminiFreeExecutor } from "./gemini-free.js";
+import { ChatGptWebExecutor } from "./chatgpt-web.js";
+import { KimiWebExecutor } from "./kimi-web.js";
 import { GithubExecutor } from "./github.js";
 import { IFlowExecutor } from "./iflow.js";
 import { QoderExecutor } from "./qoder.js";
@@ -42,6 +44,10 @@ const executors = {
   azure: new AzureExecutor(),
   "gemini-cli": new GeminiCLIExecutor(),
   "gemini-web": new GeminiWebExecutor(),
+  cg: new ChatGptWebExecutor(),
+  "chatgpt-web": new ChatGptWebExecutor(),
+  kweb: new KimiWebExecutor(),
+  "kimi-web": new KimiWebExecutor(),
   "gemini-free": new GeminiFreeExecutor(),
   gfree: new GeminiFreeExecutor(),
   gweb: new GeminiWebExecutor(),

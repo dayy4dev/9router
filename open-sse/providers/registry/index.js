@@ -158,6 +158,11 @@ import p162 from "./freepi.js";
 import p164 from "./freepi-search.js";
 import p165 from "./gemini-free.js";
 import p166 from "./ccode.js";
+import p167 from "./chatgpt-web.js";
+import p168 from "./claude-web.js";
+import p169 from "./copilot-web.js";
+import p170 from "./kimi-web.js";
+import p171 from "./zai-web.js";
 import p163 from "./jetbrains.js";
 export default [
   p0,
@@ -319,5 +324,10 @@ export default [
   p164,
   p165,
   p166,
+  p167,
+  p168,
+  p169,
+  p170,
+  p171,
   p163,
 ];
