@@ -8,12 +8,20 @@ import { translate } from "@/i18n/runtime";
 // Client mirror of open-sse/services/webLoginConfig.js keys — the server list
 // stays authoritative (POST rejects anything not configured there).
 export const WEB_LOGIN_PROVIDERS = new Set([
+  // short aliases (what the capture configs are keyed by)
   "gw",
   "cg",
   "gweb",
   "mu",
   "dsw",
   "uc",
+  // registry ids the dashboard actually passes
+  "grok-web",
+  "chatgpt-web",
+  "gemini-web",
+  "muse-web",
+  "deepseek-web",
+  "uc-web",
 ]);
 
 const PROFILE_ICON_BY_NAME = {

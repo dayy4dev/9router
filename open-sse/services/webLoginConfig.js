@@ -77,8 +77,26 @@ export const WEB_LOGIN_CONFIGS = {
   },
 };
 
+// Configs are keyed by the short alias the provider was written with (dsw), but
+// the dashboard passes the registry id from the route (deepseek-web). Accept
+// either so "Web login not supported for ..." only means truly unsupported.
+const PROVIDER_ALIASES = {
+  "deepseek-web": "dsw",
+  "gemini-web": "gweb",
+  "chatgpt-web": "cg",
+  "grok-web": "gw",
+  "muse-web": "mu",
+  "uc-web": "uc",
+};
+
+export function normalizeWebLoginProviderId(providerId) {
+  const key = String(providerId || "").trim();
+  if (WEB_LOGIN_CONFIGS[key]) return key;
+  return PROVIDER_ALIASES[key] || key;
+}
+
 export function getWebLoginConfig(providerId) {
-  return WEB_LOGIN_CONFIGS[providerId] || null;
+  return WEB_LOGIN_CONFIGS[normalizeWebLoginProviderId(providerId)] || null;
 }
 
 export function listWebLoginProviders() {

@@ -6,7 +6,7 @@ import PropTypes from "prop-types";
 import { Card, Badge, Button, Modal, Select, Toggle, EditConnectionModal, ConfirmModal } from "@/shared/components";
 import { WEB_COOKIE_PROVIDERS } from "@/shared/constants/providers";
 import CookieGuideCard from "../[id]/CookieGuideCard";
-import WebLoginButton from "./WebLoginButton";
+import WebLoginButton, { WEB_LOGIN_PROVIDERS } from "./WebLoginButton";
 
 // ── CooldownTimer ──────────────────────────────────────────────
 function CooldownTimer({ until }) {
@@ -274,7 +274,7 @@ function AddApiKeyModal({ isOpen, provider, providerName, proxyPools, onSave, on
           </div>
         </div>
         {isCookie && <CookieGuideCard providerId={provider} />}
-        {isCookie && (
+        {isCookie && WEB_LOGIN_PROVIDERS.has(provider) && (
           <WebLoginButton providerId={provider} onConnected={() => fetch_()} />
         )}
         {validationResult && (
