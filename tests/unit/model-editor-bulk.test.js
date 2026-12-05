@@ -78,7 +78,9 @@ describe("model-editor bulk edit", () => {
 
   it("refuses a field that is not bulk editable", async () => {
     await seed();
-    const { status, data } = await patch({ names: ["m1"], patch: { targetModel: "anthropic/claude" } });
+    // targetModel is bulk editable now (create-parity), so the guard is probed
+    // with a field that stays single-row only.
+    const { status, data } = await patch({ names: ["m1"], patch: { apiKey: "x" } });
 
     expect(status).toBe(400);
     expect(data.error).toMatch(/cannot be changed in bulk/);
