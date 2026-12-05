@@ -1,3 +1,15 @@
+# v0.6.6 (2026-12-05) · 3 commits
+
+## Features & Improvements
+
+- **Gemini Free speaks tool calls**: the relay is text-only, so a client that sent `tools` got prose it could not execute. The schema now rides the system prompt with a trailing highest-priority reminder, and the reply's fence is parsed back into standard `tool_calls` (streamed as deltas or as one non-streaming message). Verified live against the relay: `tool_choice: auto` → `get_weather({"city":"Jakarta"})`, `finish_reason: tool_calls`.
+- **Browser login capture for web-cookie providers**: "Login via Browser" now exists — a headed Chromium opens on the provider's login page with a persistent per-profile dir, and the cookie jar is harvested once the required keys appear. Wire-up: cookie guide (add-key modal + connections card), `/api/providers/web-login`. Verified live on this host: session starts, a real Chrome window opens, cancel resolves and the profile is pruned.
+- **Catalogue sync from models.dev**: `npm run models:check` reports drift, `npm run models:sync` appends the missing ids. First run: `gemini-web` +22, `deepseek-web` +4.
+
+## What Got Fixed?
+
+- **`playwright-core` exposes no named exports under `import()`**: it is CJS, so `const { chromium } = await loadRuntimeDep(...)` was `undefined` and the capture died with `Cannot read properties of undefined (reading 'launchPersistentContext')`. The browser type is now read off `default` too.
+
 # v0.6.5 (2026-12-05) · 9 commits
 
 ## Features & Improvements
