@@ -1,3 +1,29 @@
+# v0.6.0 (2026-12-05) · 4 commits
+
+## Features & Improvements
+
+- **FreePI Provider (`fp/`, 29 models)**:
+  - Registry entry (`open-sse/providers/registry/freepi.js`) with the free unlimited tier (Particle-1, DeepSeek V4.1 Flash, GLM 5.3 Flash, DeepSeek V4 Flash) and the paid catalogue behind it; alias `fp`, `authModes: ["oauth", "apikey"]`.
+  - Queue-aware executor (`open-sse/executors/freepi.js`): upstream allows exactly one in-flight request per token, so requests are admitted through a per-token queue with a reserved slot, wait and release; a full queue answers `429` with an honest `Retry-After`, a `426` version rejection lifts `x-client-version` and retries once, and a `403 ads_required` runs the launch/impression handshake then retries.
+  - DSML tool-call scrubber (`open-sse/utils/dsmlToolCalls.js`) converts the upstream's inline DSML dialect (piped `calls` / `invoke` / `parameter` blocks) into OpenAI `tool_calls` before the response leaves the handler.
+  - Device-code GitHub OAuth (`src/lib/oauth/providers/freepi.js`): the mandatory `/auth/consent` call runs inside `requestDeviceCode` (a session without consent can only ever answer `403`), and the server-side `retry_after` back-off survives to the poll loop on both ends.
+  - **Conversation pinning** (`src/sse/services/conversationAffinity.js`): FreePI binds a thread to one account upstream, so pins are kept for 24h, persisted to the `kv` table (scope `conversationAffinity`) and rehydrated at boot. `auth.js` lets a pin win over the rotation strategy, `chat.js` derives the thread key for freepi only, drops a stale pin on `403 belongs to another free-pi account` and retries the next account without cooling the current one down. Persist writes are throttled to one per minute per key.
+  - Usage and telemetry: `open-sse/services/usage/freepi.js`, `GET /api/providers/freepi/stats` and `GET /api/v1/freepi/stats` expose per-account queue pressure (running / waiting / reserved / queue depth) plus daily credits, tokens and requests when `/me/stats` accepts the token.
+  - Connection test is a 1-token chat completion (`probeFreePi`), because `/me` and `/me/stats` answer `401 invalid or expired token` for CLI tokens even while chat completions succeed.
+
+- **JetBrains AI / Grazie Provider (`jb/`, gpt-6-luna)**:
+  - Registry entry (`open-sse/providers/registry/jetbrains.js`): `gpt-6-luna`, 1.05M context, free unlimited on the Grazie Lite license; aliases `jb`, `grazie`, `junie`.
+  - Executor (`open-sse/executors/jetbrains.js`) scrubs the requests upstream rejects outright: `max_tokens` → `max_completion_tokens`, `temperature` other than 1, `top_p` / `stop` / `logprobs` / `modalities`, Responses-API leftovers, empty tool arrays, and the `content: null` turns coding agents send. Tools force `reasoning_effort: "none"`.
+  - Login is authorization-code PKCE on the fixed loopback port **62345** (the only redirect `junie-cli` accepts): `startJetbrainsProxy` / `registerJetbrainsSession` / `GET poll-status` in `src/lib/oauth/utils/server.js` + `src/app/api/oauth/[provider]/[action]/route.js`, with a copy-the-callback-URL receipt page when the port is unreachable.
+  - The `id_token` is exchanged for a grazie-lite license JWT at connect time and on every refresh (`refreshJetBrainsToken` in `open-sse/services/tokenRefresh/providers.js`), so chat keeps working after the initial login expires.
+
+## What Got Fixed?
+
+- **Connect FreePI failed before asking for a device code**: `/authorize` returned `flowType: "device_code"`, but the OAuth modal's `deviceCodeProviders` list had no `freepi` entry, so the dialog stopped with "Provider freepi uses device-code login but is not wired in the OAuth modal device-code list". Added to both the client list and the device/poll PKCE exception lists on the server.
+- **FreePI login could earn a hard rate limit**: the upstream asks for back-off with `retry_after` instead of `slow_down`; the value is now carried through `pollForToken` → `/poll` → the modal's interval (capped at 60s) instead of being dropped.
+- **Rotation ignored thread ownership**: a `403 belongs to another free-pi account` used to cool the account down and still fail the turn. It now drops the stale pin, excludes that account for this request only, and tries the next one — verified end-to-end with two linked accounts (A serves turns 1-3, A disabled → failover to B, A re-enabled → the thread stays on B).
+- **Request-scoped errors were treated as account failures**: `checkFallbackError` now returns `retryOther` for `lock: false` rules, so conversation-ownership, `model_requires_credits`, `image_input_not_allowed` and queue-timeout responses rotate to the next account instead of sitting in a cooldown.
+
 # v0.5.421 (2026-11-13) · 3 commits
 
 ## Features & Improvements
