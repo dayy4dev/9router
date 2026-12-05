@@ -1,3 +1,20 @@
+# v0.6.5 (2026-12-05) · 9 commits
+
+## Features & Improvements
+
+- **Gemini Free (`gfree/`, anonymous)**: keyless Gemini chat. No cookie, no API key — the executor targets the public relay in front of `gemini.google.com` (the direct web endpoint 429s datacenter IPs), with presets 1–6, custom model ids, a default system prompt, web search and image parts. Installed models are passthrough, so a relay-side update needs no release. Verified end-to-end: `gfree/gemini-3.1-flash-lite` → `200`, content `pong`.
+- **CCode (`ccode`, 17 models)**: one key for both wire formats (`/v1/chat/completions` and `/v1/messages`). The upstream free tier gates on the client name, so requests carry the official CCode User-Agent; per-provider header overrides still win. Free plans expose `-free` twins, so the seed list includes them.
+- **Cookie format guide**: every web-cookie connect modal now shows the exact cookie name/value shape and a copy button.
+- **Bulk edit parity**: custom models and API keys can be edited across a selection (patch + rename), matching what single-row create offers.
+- **Model editor search**: filter custom routes by callable name, target model, or vendor.
+
+## What Got Fixed?
+
+- **DeepSeek Web routed reasoner aliases as the default model type**: `deepseek-reasoner` / `r1` / `think` ids now map to `model_type: expert` instead of `default`.
+- **The quick tunnel ignored the real port**: `enableTunnel()` fell back to a hard 20128, so a standalone run on any other PORT got a tunnel pointed at a dead origin (502 on every public request). It now forwards `process.env.PORT`, and a slow public alias no longer fails the enable when the tunnel's own hostname answers.
+- **A real cloudflared exit was masked as "killed"**: the intentional-kill flag was armed even with nothing to kill, so the next spawn's genuine failure was reported as an intentional stop.
+- **Dashboard chat console 404'd on every send**: BasicChat posts to `/api/dashboard/chat/completions`, which did not exist. The route now bridges a dashboard session to the real `/v1` pipeline (SSE, model resolution, combo rotation) instead of a second thinner implementation.
+
 # v0.6.4 (2026-12-05) · 1 commit
 
 ## Features & Improvements
