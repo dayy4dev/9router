@@ -15,6 +15,12 @@ const ICON_ALIASES = {
   "minimax-code": "minimax",
   "minimax-code-global": "minimax",
   zcode: "glm",
+  freepi: "freepi.svg",
+  fp: "freepi.svg",
+  "free-pi": "freepi.svg",
+  jetbrains: "jetbrains.svg",
+  jb: "jetbrains.svg",
+  junie: "jetbrains.svg",
 };
 
 const TYPE_PREFIX_ALIASES = {
@@ -47,10 +53,11 @@ export function resolveProviderIconId(providerId) {
   return aliased;
 }
 
-/** `/providers/{id}.png` or null when previously failed. */
+/** `/providers/{id}.png` (or `.svg`) or null when previously failed. */
 export function getProviderIconSrc(providerId) {
   const id = resolveProviderIconId(providerId);
-  return id ? `/providers/${id}.png` : null;
+  if (!id) return null;
+  return id.endsWith(".svg") ? `/providers/${id}` : `/providers/${id}.png`;
 }
 
 /** Call from img onError so later mounts skip the request. */

@@ -171,12 +171,22 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
           return;
         }
 
+        if (!res.ok) {
+          throw new Error(data.errorDescription || data.error || data.message || `Poll failed (HTTP ${res.status})`);
+        }
+
         if (data.error === "expired_token" || data.error === "access_denied" || data.fatal) {
           throw new Error(data.errorDescription || data.error);
         }
 
         if (data.error === "slow_down") {
           interval = Math.min(interval + 5, 30);
+        }
+
+        // Server-requested back-off (freepi sends retry_after instead of
+        // slow_down); ignoring it is what earns a hard upstream rate limit.
+        if (Number.isFinite(data.retryAfter) && data.retryAfter > interval) {
+          interval = Math.min(data.retryAfter, 60);
         }
       } catch (err) {
         setError(err.message);
@@ -362,7 +372,10 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         redirectUri = "http://localhost:1455/auth/callback";
       } else if (provider === "xai") {
         redirectUri = "http://127.0.0.1:56121/callback";
- } else if (provider === "antigravity" || provider === "gemini-cli") {
+      } else if (provider === "jetbrains") {
+        // junie-cli whitelists the loopback redirect on port 62345.
+        redirectUri = "http://localhost:62345";
+      } else if (provider === "antigravity" || provider === "gemini-cli") {
  // Google Client ID is registered only with localhost redirect_uri
  redirectUri = `http://localhost:${appPort}/callback`;
       } else {
@@ -423,9 +436,33 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
 
       setAuthData({ ...data, redirectUri, codexServerSide, xaiServerSide });
 
+      // JetBrains: fixed-port server-side proxy on 62345
+      let jetbrainsProxyActive = false;
+      let jetbrainsServerSide = false;
+      if (provider === "jetbrains") {
+        try {
+          const proxyUrl = new URL(`/api/oauth/jetbrains/start-proxy`, window.location.origin);
+          proxyUrl.searchParams.set("app_port", appPort || 62345);
+          proxyUrl.searchParams.set("state", data.state);
+          proxyUrl.searchParams.set("code_verifier", data.codeVerifier);
+          proxyUrl.searchParams.set("redirect_uri", redirectUri);
+          const proxyRes = await fetch(proxyUrl.toString());
+          const proxyData = await proxyRes.json();
+          jetbrainsProxyActive = proxyData.success;
+          jetbrainsServerSide = !!proxyData.serverSide;
+          if (!jetbrainsProxyActive && proxyData.reason === "port_busy") {
+            throw new Error("Port 62345 in use; close the conflicting process and retry");
+          }
+        } catch (e) {
+          if (e?.message) throw e;
+          jetbrainsProxyActive = false;
+        }
+        setAuthData({ ...data, redirectUri, codexServerSide, xaiServerSide, jetbrainsServerSide });
+      }
+
       // Take ownership of server-side proxies so close stops them exactly once
       // (replaces the per-provider stop branches; same behavior, one ledger).
-      if ((provider === "codex" && codexProxyActive) || (provider === "xai" && xaiProxyActive)) {
+      if ((provider === "codex" && codexProxyActive) || (provider === "xai" && xaiProxyActive) || (provider === "jetbrains" && jetbrainsProxyActive)) {
         flowRef.current.proxyStarted = true;
         flowRef.current.proxyProvider = provider;
         flowRef.current.stopSent = false;
@@ -528,9 +565,11 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       ? "codex"
       : authData?.xaiServerSide
         ? "xai"
-        : authData?.proxyProvider
-          ? authData.proxyProvider
-          : null;
+        : authData?.jetbrainsServerSide
+          ? "jetbrains"
+          : authData?.proxyProvider
+            ? authData.proxyProvider
+            : null;
     if (!pollProvider || !authData?.state) return;
     if (callbackProcessedRef.current) return;
     let cancelled = false;

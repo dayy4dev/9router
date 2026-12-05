@@ -154,6 +154,8 @@ import p157 from "./nace.js";
 import p158 from "./llmtr.js";
 import p160 from "./zcode.js";
 import p161 from "./deepai.js";
+import p162 from "./freepi.js";
+import p163 from "./jetbrains.js";
 export default [
   p0,
   p1,
@@ -310,4 +312,6 @@ export default [
   p158,
   p160,
   p161,
+  p162,
+  p163,
 ];

@@ -76,6 +76,15 @@ const COOLDOWN = {
  */
 export const ERROR_RULES = [
   // --- Text-based rules (checked first, order = priority) ---
+  // FreePI: conversation ownership and request-shape refusals are not account failures.
+  // Wrong account for this thread: rotate to another account without cooling it down.
+  { provider: "freepi", text: "belongs to another free-pi account", cooldownMs: 0, lock: false, retryOther: true },
+  { provider: "freepi", text: "model_requires_credits", cooldownMs: 0, lock: false },
+  // No vision on this account: the 403 is about THIS request, not the token.
+  { provider: "freepi", text: "image_input_not_allowed", cooldownMs: 0, lock: false },
+  // Our own admission control (queue full / wait expired) says nothing about the account.
+  { provider: "freepi", text: "queue_overflow", cooldownMs: 0, lock: false },
+  { provider: "freepi", text: "queue_timeout", cooldownMs: 0, lock: false },
   { provider: "codex", text: "model is not supported when using codex with a chatgpt account", cooldownMs: MAX_RATE_LIMIT_COOLDOWN_MS },
   { text: "no credentials",           cooldownMs: COOLDOWN.long },
   { text: "request not allowed",      cooldownMs: COOLDOWN.short },

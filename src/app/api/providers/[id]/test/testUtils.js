@@ -29,6 +29,49 @@ import {
 } from "@/lib/oauth/constants/oauth";
 import { buildClineHeaders } from "@/shared/utils/clineAuth";
 
+/**
+ * FreePI health probe.
+ * /me and /me/stats reject CLI tokens with 401 "invalid or expired token" even
+ * while /v1/chat/completions serves traffic, so any GET-based check reports a
+ * healthy account as dead. The only honest signal is one token of real output.
+ */
+async function probeFreePi(connection, effectiveProxy = null) {
+  const token = connection?.accessToken || connection?.apiKey;
+  if (!token) return { valid: false, error: "Missing FreePI token", refreshed: false };
+  try {
+    const res = await fetchWithConnectionProxy(
+      "https://api.freepi.ai/v1/chat/completions",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          "x-client-version": process.env.FREEPI_CLI_VERSION || "0.6.28",
+          "x-session-id": globalThis.crypto.randomUUID(),
+        },
+        body: JSON.stringify({
+          model: "particle",
+          messages: [{ role: "user", content: "ping" }],
+          max_tokens: 1,
+          stream: false,
+        }),
+      },
+      effectiveProxy,
+    );
+    if (res.ok) return { valid: true, error: null, refreshed: false };
+    const text = await res.text().catch(() => "");
+    return {
+      valid: false,
+      refreshed: false,
+      error: text.includes("invalid or expired token")
+        ? "FreePI token expired — sign in again"
+        : `FreePI responded ${res.status}`,
+    };
+  } catch (err) {
+    return { valid: false, refreshed: false, error: `FreePI probe failed: ${err.message}` };
+  }
+}
+
 // OAuth provider test endpoints
 const OAUTH_TEST_CONFIG = {
   claude: { checkExpiry: true, refreshable: true },
@@ -119,6 +162,74 @@ const OAUTH_TEST_CONFIG = {
       "User-Agent": "kimchi/0.1.40",
     },
     refreshable: false,
+  },
+  jetbrains: {
+    checkExpiry: false,
+    refreshable: true,
+    customTest: async (connection, effectiveProxy) => {
+      try {
+        const token = connection.providerSpecificData?.grazieJwt || connection.accessToken;
+        if (!token) return { valid: false, error: "Missing JetBrains Grazie JWT token", refreshed: false };
+
+        const testRes = await fetchWithConnectionProxy(
+          "https://api.jetbrains.ai/user/v5/llm/openai/v1/chat/completions",
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Grazie-Agent": JSON.stringify({ name: "Pulse", version: "1" }),
+              "X-Forced-License-Free": "2",
+              "X-Accept-EAP-License": "false",
+              "X-Accept-Release-License": "false",
+              "Grazie-Authenticate-JWT": token,
+            },
+            body: JSON.stringify({
+              model: "gpt-6-luna",
+              messages: [{ role: "user", content: "ping" }],
+              max_completion_tokens: 1,
+              stream: false,
+            }),
+          },
+          effectiveProxy,
+        );
+
+        if (testRes && (testRes.ok || testRes.status === 200 || testRes.status === 400 || testRes.status === 429)) {
+          return { valid: true, error: null, refreshed: false, newTokens: null };
+        }
+
+        if (testRes && testRes.status === 401 && connection.refreshToken) {
+          const { refreshJetBrainsToken } = await import("open-sse/services/tokenRefresh/providers.js");
+          const refreshed = await refreshJetBrainsToken(connection.refreshToken, connection, console);
+          if (refreshed?.accessToken) {
+            return {
+              valid: true,
+              error: null,
+              refreshed: true,
+              newTokens: {
+                accessToken: refreshed.accessToken,
+                refreshToken: refreshed.refreshToken,
+                expiresIn: refreshed.expiresIn,
+                providerSpecificData: {
+                  ...connection.providerSpecificData,
+                  ...(refreshed.providerSpecificData || {}),
+                },
+              },
+            };
+          }
+        }
+
+        const errText = testRes ? await testRes.text().catch(() => "") : "";
+        return { valid: false, error: `JetBrains returned ${testRes?.status}: ${errText}`.slice(0, 150), refreshed: false };
+      } catch (err) {
+        return { valid: false, error: err?.message || "JetBrains connection test error", refreshed: false };
+      }
+    },
+  },
+  freepi: {
+    // /me/stats answers 401 for CLI tokens even while chat works, so probe chat.
+    checkExpiry: false,
+    refreshable: false,
+    customTest: (connection, effectiveProxy) => probeFreePi(connection, effectiveProxy),
   },
   // Grok CLI / Grok Build - probe /v1/user (no inference quota). Headers mirror official CLI.
   "grok-cli": {
@@ -836,6 +947,12 @@ export async function testApiKeyConnection(connection, effectiveProxy = null) {
           headers: { Authorization: `Bearer ${connection.apiKey}` },
         }, effectiveProxy);
         return { valid: res.ok, error: res.ok ? null : "Invalid API key" };
+      }
+      case "freepi": {
+        // apiKey-mode connections land here (OAuth ones go through customTest):
+        // a GET probe on /me/stats lies about healthy tokens, so probe chat.
+        const checked = await probeFreePi(connection, effectiveProxy);
+        return { valid: checked.valid, error: checked.error };
       }
       case "blackbox": {
         const baseUrl = PROVIDERS["blackbox"]?.baseUrl?.replace(/\/chat\/completions$/, "") || "https://api.blackbox.ai/v1";

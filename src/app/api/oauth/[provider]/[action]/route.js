@@ -44,6 +44,11 @@ import {
   registerXiaomiMimoSession,
   getXiaomiMimoSessionStatus,
   clearXiaomiMimoSession,
+  startJetbrainsProxy,
+  stopJetbrainsProxy,
+  registerJetbrainsSession,
+  getJetbrainsSessionStatus,
+  clearJetbrainsSession,
 } from "@/lib/oauth/utils/server";
 import { detectIdeInstalled } from "@/lib/oauth/utils/ideDetect";
 import { ZED_HOSTED_CONFIG } from "@/lib/oauth/constants/oauth";
@@ -126,13 +131,19 @@ export async function GET(request, { params }) {
         });
       }
 
-      const redirectUri = searchParams.get("redirect_uri") || (() => {
-      const host = request.headers.get("x-forwarded-host") || request.headers.get("host") || "";
- const proto = request.headers.get("x-forwarded-proto") || (host.includes("localhost") ? "http" : request.url.split(":")[0]);
- const isLocal = host.includes("localhost") || host.includes("127.0.0.1") || host.includes("[::1]");
- if (!isLocal && host) return `${proto}://${host}/callback`;
- return "http://localhost:8080/callback";
- })();
+      let redirectUri = searchParams.get("redirect_uri");
+      if (provider === "jetbrains" && (!redirectUri || !redirectUri.includes("localhost:62345"))) {
+        // junie-cli whitelists the loopback redirect and nothing else.
+        redirectUri = "http://localhost:62345";
+      } else if (!redirectUri) {
+        redirectUri = (() => {
+          const host = request.headers.get("x-forwarded-host") || request.headers.get("host") || "";
+          const proto = request.headers.get("x-forwarded-proto") || (host.includes("localhost") ? "http" : request.url.split(":")[0]);
+          const isLocal = host.includes("localhost") || host.includes("127.0.0.1") || host.includes("[::1]");
+          if (!isLocal && host) return `${proto}://${host}/callback`;
+          return "http://localhost:8080/callback";
+        })();
+      }
       // Collect provider-specific meta params (e.g. gitlab passes baseUrl, clientId, clientSecret)
       const reservedParams = new Set(["redirect_uri"]);
       const meta = {};
@@ -167,8 +178,20 @@ export async function GET(request, { params }) {
         const result = await startXiaomiMimoProxy();
         return NextResponse.json(result);
       }
+      if (provider === "jetbrains") {
+        const appPort = searchParams.get("app_port") || 62345;
+        const state = searchParams.get("state");
+        const codeVerifier = searchParams.get("code_verifier");
+        const redirectUri = searchParams.get("redirect_uri");
+        const result = await startJetbrainsProxy(Number(appPort));
+        let serverSide = false;
+        if (result.success && state && codeVerifier && redirectUri) {
+          serverSide = registerJetbrainsSession({ state, codeVerifier, redirectUri });
+        }
+        return NextResponse.json({ ...result, serverSide });
+      }
       if (!["codex", "xai"].includes(provider)) {
-        return NextResponse.json({ error: "Proxy only supported for codex/xai/trae/windsurf/zed" }, { status: 400 });
+        return NextResponse.json({ error: "Proxy only supported for codex/xai/trae/windsurf/zed/xiaomi-mimo/jetbrains" }, { status: 400 });
       }
       const appPort = searchParams.get("app_port");
       if (!appPort) {
@@ -201,7 +224,8 @@ export async function GET(request, { params }) {
       else if (provider === "xai") session = getXaiSessionStatus(state);
       else if (provider === "codex") session = getCodexSessionStatus(state);
       else if (provider === "xiaomi-mimo") session = getXiaomiMimoSessionStatus(state);
-      else return NextResponse.json({ error: "Poll only supported for codex/xai/trae/windsurf/zed/xiaomi-mimo" }, { status: 400 });
+      else if (provider === "jetbrains") session = getJetbrainsSessionStatus(state);
+      else return NextResponse.json({ error: "Poll only supported for codex/xai/trae/windsurf/zed/xiaomi-mimo/jetbrains" }, { status: 400 });
       if (!session) return NextResponse.json({ status: "unknown" });
       if (session.status === "done" || session.status === "error") {
         const payload = { ...session };
@@ -219,6 +243,7 @@ export async function GET(request, { params }) {
         else if (provider === "windsurf") clearWindsurfSession(state);
         else if (provider === "zed") clearZedSession(state);
         else if (provider === "xai") clearXaiSession(state);
+        else if (provider === "jetbrains") clearJetbrainsSession(state);
         else clearCodexSession(state);
         return NextResponse.json(payload);
       }
@@ -232,7 +257,8 @@ export async function GET(request, { params }) {
       else if (provider === "xai") stopXaiProxy();
       else if (provider === "codex") stopCodexProxy();
       else if (provider === "xiaomi-mimo") stopXiaomiMimoProxy();
-      else return NextResponse.json({ error: "Proxy only supported for codex/xai/trae/windsurf/zed/xiaomi-mimo" }, { status: 400 });
+      else if (provider === "jetbrains") stopJetbrainsProxy();
+      else return NextResponse.json({ error: "Proxy only supported for codex/xai/trae/windsurf/zed/xiaomi-mimo/jetbrains" }, { status: 400 });
       return NextResponse.json({ success: true });
     }
 
@@ -278,6 +304,7 @@ export async function GET(request, { params }) {
         "muse",
         "glm",
         "nous",
+        "freepi",
       ];
       let deviceData;
       if (noPkceDeviceProviders.includes(provider)) {
@@ -565,7 +592,7 @@ export async function POST(request, { params }) {
       }
 
       // Providers that don't use PKCE for device code
-      const noPkceProviders = ["github", "kimi", "kimi-coding", "kilocode", "codebuddy-cn", "codebuddy-intl", "glm", "nous"];
+      const noPkceProviders = ["github", "kimi", "kimi-coding", "kilocode", "codebuddy-cn", "codebuddy-intl", "glm", "nous", "freepi"];
       let result;
       if (noPkceProviders.includes(provider)) {
         // kimi needs extraData._kimiDeviceId for stable X-Msh-Device-Id (CLIProxyAPI parity)
@@ -619,6 +646,8 @@ export async function POST(request, { params }) {
         error: result.error,
         errorDescription: result.errorDescription,
         pending: isPending,
+        // Server-side back-off (freepi): seconds to wait before polling again.
+        ...(result.retryAfter ? { retryAfter: result.retryAfter } : {}),
         // fatal: unrecoverable (e.g. post-exchange failure) - client must stop polling and show it
         ...(result.fatal ? { fatal: true } : {}),
       });

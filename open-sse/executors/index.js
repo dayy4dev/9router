@@ -33,6 +33,8 @@ import { DevinCliExecutor } from "./devin-cli.js";
 import { DeepSeekWebExecutor } from "./deepseek-web.js";
 import { ZCodeExecutor } from "./zcode.js";
 import { DeepAIExecutor } from "./deepai.js";
+import { FreePiExecutor } from "./freepi.js";
+import { JetBrainsExecutor } from "./jetbrains.js";
 
 const executors = {
   antigravity: new AntigravityExecutor(),
@@ -93,6 +95,12 @@ const executors = {
   "glm-cn": new ZCodeExecutor("glm-cn"),
   deepai: new DeepAIExecutor(),
   dai: new DeepAIExecutor(),
+  freepi: new FreePiExecutor(),
+  fp: new FreePiExecutor(),
+  jetbrains: new JetBrainsExecutor(),
+  jb: new JetBrainsExecutor(),
+  grazie: new JetBrainsExecutor(),
+  junie: new JetBrainsExecutor(),
 };
 
 const defaultCache = new Map();
@@ -142,3 +150,5 @@ export { DevinCliExecutor } from "./devin-cli.js";
 export { DeepSeekWebExecutor } from "./deepseek-web.js";
 export { ZCodeExecutor } from "./zcode.js";
 export { DeepAIExecutor } from "./deepai.js";
+export { FreePiExecutor } from "./freepi.js";
+export { JetBrainsExecutor } from "./jetbrains.js";

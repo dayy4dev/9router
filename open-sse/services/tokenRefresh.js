@@ -19,6 +19,7 @@ import {
   refreshWindsurfToken,
   refreshMiniMaxCodeToken,
   refreshNousToken,
+  refreshJetBrainsToken,
   classifyOAuthRefreshError,
 } from "./tokenRefresh/providers.js";
 
@@ -41,6 +42,7 @@ export {
   refreshWindsurfToken,
   refreshMiniMaxCodeToken,
   refreshNousToken,
+  refreshJetBrainsToken,
   classifyOAuthRefreshError,
 };
 
@@ -164,6 +166,10 @@ const REFRESH_HANDLERS = {
   "minimax-code": (c, log) => refreshMiniMaxCodeToken("minimax-code", c.refreshToken, log),
   "minimax-code-global": (c, log) => refreshMiniMaxCodeToken("minimax-code-global", c.refreshToken, log),
   nous: (c, log) => refreshNousToken(c.refreshToken, log),
+  jetbrains: (c, log) => refreshJetBrainsToken(c.refreshToken, c, log),
+  jb: (c, log) => refreshJetBrainsToken(c.refreshToken, c, log),
+  grazie: (c, log) => refreshJetBrainsToken(c.refreshToken, c, log),
+  junie: (c, log) => refreshJetBrainsToken(c.refreshToken, c, log),
   vertex: vertexRefreshHandler,
   "vertex-partner": vertexRefreshHandler
 };

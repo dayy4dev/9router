@@ -33,6 +33,8 @@ import zcode from "./zcode.js";
 import minimaxCode from "./minimax-code.js";
 import minimaxCodeGlobal from "./minimax-code-global.js";
 import nous from "./nous.js";
+import freepi from "./freepi.js";
+import jetbrains from "./jetbrains.js";
 
 // Provider configurations
 const PROVIDERS = {
@@ -65,6 +67,8 @@ const PROVIDERS = {
   "minimax-code": minimaxCode,
   "minimax-code-global": minimaxCodeGlobal,
   nous,
+  freepi,
+  jetbrains,
 };
 
 export { PROVIDERS };
@@ -112,9 +116,10 @@ export async function generateAuthData(providerName, redirectUri, meta) {
     // Device code flow doesn't have auth URL upfront
     authUrl = null;
   } else if (provider.flowType === "authorization_code_pkce") {
-    authUrl = provider.buildAuthUrl(config, redirectUri, state, codeChallenge, meta || {});
+    // Awaited: a provider may resolve its client_id inside buildAuthUrl.
+    authUrl = await provider.buildAuthUrl(config, redirectUri, state, codeChallenge, meta || {});
   } else {
-    authUrl = provider.buildAuthUrl(config, redirectUri, state, undefined, meta || {});
+    authUrl = await provider.buildAuthUrl(config, redirectUri, state, undefined, meta || {});
   }
 
   return {
@@ -211,7 +216,10 @@ export async function pollForToken(providerName, deviceCode, codeVerifier, extra
           success: false,
           error: result.data.error,
           errorDescription: result.data.error_description || result.data.message,
-          pending: result.data.error === 'authorization_pending'
+          pending: result.data.error === 'authorization_pending',
+          // Some upstreams (freepi) answer with a server-side back-off instead
+          // of slow_down; the poll loop must honour it or it earns a hard limit.
+          ...(result.data.retry_after ? { retryAfter: result.data.retry_after } : {}),
         };
       } else {
         // Actual error

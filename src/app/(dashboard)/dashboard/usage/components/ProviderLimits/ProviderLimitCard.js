@@ -48,6 +48,9 @@ export default function ProviderLimitCard({
       qoder: "#EC4899",
       "qoder-cn": "#EC4899",
       claude: "#D97757",
+      freepi: "#3B82F6",
+      jetbrains: "#7FFA8F",
+      jb: "#7FFA8F",
     };
     return colors[provider?.toLowerCase()] || "#6B7280";
   };
