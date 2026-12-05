@@ -563,6 +563,24 @@ if (require.main === module) {
   } else {
     // Repo checkout has no standalone build next to us. `next start` builds its HTTP
     // server in-process, so the wrapper above still sanitizes every request.
+    //
+    // A build in progress (or a failed one) leaves .next without its manifests, and
+    // `next start` then buries the real cause under "Cannot find module
+    // .../middleware-manifest.json". Say what happened instead.
+    const nextDir = path.join(__dirname, ".next");
+    const missing = ["BUILD_ID", "server/middleware-manifest.json"].filter(
+      (rel) => !fs.existsSync(path.join(nextDir, rel))
+    );
+    if (missing.length) {
+      console.error(
+        "[9router] No usable production build in .next (" +
+          missing.join(", ") +
+          " missing).\n" +
+          "          A build may still be running — wait for it, then run `npm start` again.\n" +
+          "          Otherwise run `npm run build` first."
+      );
+      process.exit(1);
+    }
     const nextBin = require.resolve("next/dist/bin/next");
     process.argv = [process.argv[0], nextBin, "start", ...process.argv.slice(2)];
     require(nextBin);
