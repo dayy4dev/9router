@@ -1,15 +1,20 @@
-# v0.6.0 (2026-12-05) · 5 commits
+# v0.6.1 (2026-12-05) · 8 commits
 
 ## Features
 - **Freepi**: pin conversations to their owning account
 - **Providers**: add FreePI and JetBrains AI (Grazie) providers
 
 ## Fixes
+- **Models**: bound model listing so a dead upstream cannot hang it
 - **Oauth**: wire freepi into the dashboard device-code flow
 
 ## Docs
+- **Changelog**: regenerate v0.6.0 section from the full commit set
 - **Changelog**: release notes for FreePI and JetBrains AI
 - **Changelog**: write the v0.6.0 release note
+
+## Internal
+- **Release**: cli 0.6.0 - ship FreePI and JetBrains AI in the npm bundle
 
 # v0.5.420 (2026-11-11)
 

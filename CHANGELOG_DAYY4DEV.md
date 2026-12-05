@@ -1,3 +1,13 @@
+# v0.6.1 (2026-12-05) · 1 commit
+
+## What Got Fixed?
+
+- **`/v1/models` hung past every client timeout**: the listing probed every OpenAI/Anthropic-compatible provider's own `/models` endpoint one after another (5s timeout each; a real install carries ~20 of them), and the per-provider live catalogue resolvers were awaited sequentially inside the listing loop. One unreachable host — or a handful — held the whole reply open, so `GET /v1/models`, `GET /v1/models/{kind}` and `GET /v1/models/{provider}/{model}` produced `HTTP 000` while `/api/health` and chat kept answering (they never enter this path).
+  - Compatible `/models` probes now run concurrently behind a single 4s deadline and the result is reused inside the loop.
+  - Live catalogue resolvers resolve once, concurrently, with a 6s deadline each.
+  - The no-auth free-provider catalogue ceiling dropped from 15s (20s server ceiling) to 4s (5s ceiling).
+  - Every listing call is wrapped in a 10s deadline that falls back to the static registry list, and `skipDynamicFetch` (the internal recursive call) no longer touches the network at all.
+
 # v0.6.0 (2026-12-05) · 4 commits
 
 ## Features & Improvements
