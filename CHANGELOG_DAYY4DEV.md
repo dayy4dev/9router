@@ -1,3 +1,19 @@
+# v0.6.7 (2026-12-05) · 1 commit
+
+## Features & Improvements
+
+- **Five more web-cookie providers**, each usable with a pasted cookie or the browser login capture — no API key:
+
+| id | provider | credential |
+|---|---|---|
+| `cg` | ChatGPT Web | `__Secure-next-auth.session-token` (image path only — upstream parks the chat path) |
+| `cw` | Claude Web | `sessionKey` |
+| `cpw` | Copilot Web | `_U` cookie |
+| `kweb` | Kimi Web | `access_token` (protobuf chat frames) |
+| `zw` | Z.ai Web | `token` (bearer) |
+
+  `chatgpt-web` and `kimi-web` bring their own executors (the former rides the browser pool: obscura CDP + virtual display); Claude/Copilot/Z.ai speak plain HTTP through `DefaultExecutor`. Kimi's tool bridge uses this fork's `deepseekWebToolBridge.js` exports rather than upstream's shared helper, so `deepseek-web` keeps the API it already imports. Brand marks and icon aliases ship under `/public/providers`.
+
 # v0.6.6 (2026-12-05) · 3 commits
 
 ## Features & Improvements
