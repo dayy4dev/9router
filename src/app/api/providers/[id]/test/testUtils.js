@@ -473,6 +473,15 @@ function isTokenExpired(connection) {
 async function testOAuthConnection(connection, effectiveProxy = null) {
   const config = OAUTH_TEST_CONFIG[connection.provider];
   if (!config) return { valid: false, error: "Provider test not supported", refreshed: false };
+
+  // Providers whose probe is nothing like a GET on a status endpoint (FreePI:
+  // /me lies about CLI tokens; JetBrains: needs the Grazie JWT and a POST) carry
+  // their own tester. Without this the generic path below ran with an undefined
+  // `config.url` and failed with "Cannot read properties of undefined".
+  if (typeof config.customTest === "function") {
+    return await config.customTest(connection, effectiveProxy);
+  }
+
   if (!connection.accessToken) return { valid: false, error: "No access token", refreshed: false };
 
   // Cursor uses protobuf API - can only verify token exists, not test endpoint

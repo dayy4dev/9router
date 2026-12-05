@@ -1,11 +1,14 @@
-# v0.6.1 (2026-12-05) · 8 commits
+# v0.6.3 (2026-12-05) · 11 commits
 
 ## Features
 - **Freepi**: pin conversations to their owning account
 - **Providers**: add FreePI and JetBrains AI (Grazie) providers
 
 ## Fixes
+- **Token refresh**: back off connections whose refresh can never succeed
 - **Models**: bound model listing so a dead upstream cannot hang it
+- **Providers**: call customTest before the generic OAuth probe
+- **Server**: honour --port and ignore the shell-exported HOSTNAME
 - **Oauth**: wire freepi into the dashboard device-code flow
 
 ## Docs

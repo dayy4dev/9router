@@ -1,3 +1,17 @@
+# v0.6.3 (2026-12-05) · 1 commit
+
+## What Got Fixed?
+
+- **Background token refresh retried dead connections every 5 minutes**: a connection whose grant can never succeed (no refresh URL for the provider, `invalid_grant`, revoked token) has an already-expired access token, so it stayed permanently "due" and every tick logged the same failure. `checkAndRefreshToken` returns credentials even when the upstream refused the grant, so "did anything actually change?" is now the success signal; a connection that comes back unchanged is backed off for 30 minutes (in-memory, so a restart retries immediately). `selectConnectionsNeedingRefresh` stays a pure function — the cooldown is applied in the tick.
+
+# v0.6.2 (2026-12-05) · 2 commits
+
+## What Got Fixed?
+
+- **Provider test for FreePI / JetBrains always failed with `Cannot read properties of undefined (reading 'toString')`**: `customTest` handlers were registered in `OAUTH_TEST_CONFIG` but `testOAuthConnection()` never called them, so OAuth connections fell through to the generic probe with an undefined `config.url`. The tester now dispatches to `customTest` first; FreePI answers `valid: true` from a real 1-token completion (~950ms).
+- **`npm start` ignored its own `--port 20128` and bound `:3000`** in the packaged layout: the wrapper hands control to the Next standalone server, which only reads `PORT` from the environment and never parsed argv. `custom-server.js` now promotes `--port` / `-p` / `--port=N` to `PORT` before starting.
+- **Server bound one LAN address instead of `0.0.0.0`**: Git Bash exports `HOSTNAME=<machine name>`, which Next resolved to a single interface, so `127.0.0.1` answered nothing. A `HOSTNAME` that equals `os.hostname()` is now dropped as shell noise.
+
 # v0.6.1 (2026-12-05) · 1 commit
 
 ## What Got Fixed?

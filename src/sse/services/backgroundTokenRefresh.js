@@ -16,6 +16,14 @@ let intervalHandle = null;
 let initialTimeoutHandle = null;
 let tickRunning = false;
 
+// A connection whose refresh cannot succeed (no refresh URL, invalid_grant, a
+// revoked token) stays "due" forever: its access token is already expired, so
+// every tick retried it and logged the same failure every five minutes. Back a
+// failed connection off with an in-memory cooldown instead. The map is process
+// local on purpose - a restart is exactly when a retry is worth it again.
+const FAILED_REFRESH_COOLDOWN_MS = 30 * 60 * 1000;
+const refreshFailedUntil = new Map();
+
 function isTruthyEnv(value) {
   if (value == null || value === "") return false;
   const v = String(value).trim().toLowerCase();
@@ -96,7 +104,11 @@ export async function runBackgroundTokenRefreshTick(deps = {}) {
     const sleep = deps.sleep || ((ms) => new Promise((res) => setTimeout(res, ms)));
 
     const connections = await load();
-    const due = selectConnectionsNeedingRefresh(connections, Date.now());
+    // The selection helper stays pure; the cooldown lives here so a connection
+    // whose refresh cannot succeed is not retried every tick.
+    const now = Date.now();
+    const due = selectConnectionsNeedingRefresh(connections, now)
+      .filter((c) => !((refreshFailedUntil.get(c.id) || 0) > now));
 
     if (due.length === 0) return;
 
@@ -106,13 +118,26 @@ export async function runBackgroundTokenRefreshTick(deps = {}) {
     for (let i = 0; i < due.length; i++) {
       const conn = due[i];
       try {
-        await refresh(conn);
+        const refreshed = await refresh(conn);
+        // checkAndRefreshToken returns the merged credentials even when the
+        // upstream refused the grant, so "did anything actually change?" is the
+        // only signal that separates a real refresh from a dead one.
+        const changed = Boolean(refreshed) && (
+          refreshed.accessToken !== conn.accessToken ||
+          refreshed.apiKey !== conn.apiKey ||
+          refreshed.expiresAt !== conn.expiresAt ||
+          refreshed.lastRefreshAt !== conn.lastRefreshAt
+        );
+        if (changed) refreshFailedUntil.delete(conn.id);
+        else refreshFailedUntil.set(conn.id, Date.now() + FAILED_REFRESH_COOLDOWN_MS);
         log.info("BG_TOKEN_REFRESH", "Connection refresh finished", {
           id: conn.id,
           email: conn.email || conn.name || conn.id,
           provider: conn.provider,
+          ...(changed ? {} : { skipped: "no new credentials, backing off" }),
         });
       } catch (err) {
+        refreshFailedUntil.set(conn.id, Date.now() + FAILED_REFRESH_COOLDOWN_MS);
         log.warn("BG_TOKEN_REFRESH", "Connection refresh failed (swallowed)", {
           id: conn?.id,
           email: conn?.email || conn?.name || conn?.id,

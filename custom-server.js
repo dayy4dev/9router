@@ -135,6 +135,45 @@ function applyDotEnvPort() {
 }
 applyDotEnvPort();
 
+// --- Bind address ---------------------------------------------------------
+// The Next standalone server reads HOSTNAME from the environment and binds that
+// one address. Git Bash (and some Windows terminals) export HOSTNAME as the
+// machine name, so `npm start` bound the LAN interface only and 127.0.0.1
+// answered nothing. A hostname that is just this machine's own name carries no
+// intent — drop it and let Next fall back to 0.0.0.0.
+(() => {
+  const hostname = process.env.HOSTNAME;
+  if (!hostname) return;
+  try {
+    if (hostname.toLowerCase() === require("os").hostname().toLowerCase()) delete process.env.HOSTNAME;
+  } catch {
+    // os.hostname() is allowed to fail in odd sandboxes; leaving HOSTNAME as-is
+    // keeps the previous behaviour instead of guessing.
+  }
+})();
+
+// --- Port from argv -------------------------------------------------------
+// `npm start` passes `--port 20128`, but the packaged layout hands control to
+// the Next standalone server, which only reads PORT from the environment. Without
+// this the argument was silently ignored and the app came up on 3000.
+(() => {
+  if (/^\d+$/.test(String(process.env.PORT || ""))) return;
+  const argv = process.argv;
+  for (let i = 2; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--port" || arg === "-p") {
+      const value = argv[i + 1];
+      if (/^\d+$/.test(String(value || ""))) process.env.PORT = value;
+      return;
+    }
+    if (arg.startsWith("--port=")) {
+      const value = arg.slice("--port=".length);
+      if (/^\d+$/.test(value)) process.env.PORT = value;
+      return;
+    }
+  }
+})();
+
 // --- Dashboard auth guard (loader hooks: scripts/auth-guard-hooks.mjs) -----
 // Upstream enforces auth in middleware.js -> proxy.js (Next.js 16, Node
 // runtime). This fork runs Next.js 14, whose middleware is Edge-only, so the
