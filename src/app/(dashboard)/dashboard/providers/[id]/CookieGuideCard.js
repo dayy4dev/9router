@@ -3,7 +3,6 @@
 import { useState } from "react";
 import PropTypes from "prop-types";
 import { getCookieGuide } from "@/shared/constants/cookieGuide";
-import { WEB_LOGIN_PROVIDERS } from "../components/WebLoginButton";
 
 const KIND_LABEL = {
   cookie: "one cookie pair",
@@ -30,7 +29,9 @@ export default function CookieGuideCard({ providerId, website }) {
         ? `${guide.names?.[0] || "name"}=<value>`
         : "<value>";
 
-  const canAutoCapture = WEB_LOGIN_PROVIDERS.has(providerId);
+  // Auto-capture only exists for providers that ship a web-login button; this
+  // build has none, so the guide always shows the manual copy path.
+  const canAutoCapture = false;
 
   const copy = async () => {
     try {
