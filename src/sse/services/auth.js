@@ -4,6 +4,7 @@ import { formatRetryAfter, checkFallbackError, isModelLockActive, buildModelLock
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
 import { getAntigravityQuotaCache, getAntigravityModelQuota } from "./antigravityQuota.js";
+import { getAffinityConnectionId, setAffinityConnection, touchAffinity, clearAffinity } from "./conversationAffinity.js";
 
 export { apiKeyGateFailure, shouldLogAuthFailure } from "./keyGate.js";
 import * as log from "../utils/logger.js";
@@ -34,6 +35,8 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     : (excludeConnectionIds ? new Set([excludeConnectionIds]) : new Set());
   const preferredConnectionId = options?.preferredConnectionId || null;
   const requestedModel = options?.requestedModel || model;
+  // Conversation pin handed in by the chat handler; only FreePI uses it today.
+  const conversationKey = options?.conversationKey || null;
   // Acquire mutex to prevent race conditions
   const currentMutex = selectionMutex;
   let resolveMutex;
@@ -182,6 +185,22 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     }
     if (connection) {
       // skip strategy
+    } else if (conversationKey && providerId === "freepi" && availableConnections.length > 1) {
+      // FreePI binds a conversation to the account that started it upstream, so the
+      // recorded owner wins over rotation — the alternative is a 403 "belongs to
+      // another free-pi account" on every turn of the thread.
+      const affinityId = getAffinityConnectionId(providerId, conversationKey);
+      const affinityConn = affinityId ? availableConnections.find((c) => c.id === affinityId) : null;
+      if (affinityConn) {
+        connection = affinityConn;
+        touchAffinity(providerId, conversationKey, connection.id);
+        log.info("FREEPI", `Conversation owner pinned → ${connection.id?.slice(0, 8)} (${connection.name || connection.email || "unnamed"})`);
+      } else if (affinityId) {
+        clearAffinity(providerId, conversationKey);
+      }
+    }
+    if (connection) {
+      // affinity/preferred pin already decided
     } else if (strategy === "round-robin") {
       const stickyLimit = providerOverride.stickyRoundRobinLimit || settings.stickyRoundRobinLimit || 3;
 
@@ -224,6 +243,12 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
     } else {
       // Default: fill-first (already sorted by priority in getProviderConnections)
       connection = availableConnections[0];
+    }
+
+    // Remember the account that served this thread: the next turn must hit the
+    // same one or upstream answers 403 (FreePI conversation ownership).
+    if (conversationKey && providerId === "freepi") {
+      setAffinityConnection(providerId, conversationKey, connection.id);
     }
 
     const resolvedProxy = await resolveConnectionProxyConfig(connection.providerSpecificData || {});

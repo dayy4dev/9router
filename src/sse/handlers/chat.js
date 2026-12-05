@@ -28,6 +28,7 @@ import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
 import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
+import { deriveConversationKey, setAffinityConnection, clearAffinity } from "../services/conversationAffinity.js";
 import {
   isAutoModel,
   resolveAutoModelChain,
@@ -368,6 +369,11 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   let { provider, model } = modelInfo;
  let effectiveModel = model;
 
+  // FreePI pins a conversation to the account that started it upstream, so the
+  // thread identity has to survive to account selection (see services/auth.js).
+  // Derived just before the account loop, after model overrides may retarget.
+  let conversationKey = null;
+
   let modelMultipliers = null;
   let isAntiProbe = false;
 
@@ -485,8 +491,12 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   // burning the pool dry past the caller's deadline.
   const fallbackDeadlineMs = Date.now() + (provider === "opencode" ? OPENCODE_FALLBACK_BUDGET_MS : GENERIC_FALLBACK_BUDGET_MS);
 
+  if (provider === "freepi" || provider === "fp") {
+    conversationKey = deriveConversationKey({ body, request, apiKey, clientIp: getClientIp(request) });
+  }
+
   while (true) {
-    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { requestedModel: requestedModel || model });
+    const credentials = await getProviderCredentials(provider, excludeConnectionIds, model, { requestedModel: requestedModel || model, conversationKey });
 
     // All accounts unavailable
     if (!credentials || credentials.allRateLimited) {
@@ -583,6 +593,9 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       },
       onRequestSuccess: async () => {
         await clearAccountError(credentials.connectionId, credentials, model);
+        // The account that actually served the thread owns it from now on; this
+        // heals a pin that was stale (its owner was locked or removed).
+        if (conversationKey) setAffinityConnection(provider, conversationKey, credentials.connectionId);
         // "Consecutive" strikes: a success clears the breaker for this pair.
         clearAntigravityStrikes(credentials.connectionId, model);
       }
@@ -623,6 +636,24 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         log.warn("FALLBACK", `⏱ fallback budget spent for ${provider}/${model} after ${excludeConnectionIds.size} accounts — returning last error`);
         return result.response;
       }
+      continue;
+    }
+
+    // FreePI: the upstream owns the thread. A 403 "belongs to another free-pi
+    // account" means this account is simply not the owner — not a bad credential
+    // and not a cooldown case. Drop the stale pin so the next selection starts
+    // from elimination, then try the next account without cooling this one.
+    const pinMismatch = (provider === "freepi" || provider === "fp")
+      && typeof result.error === "string"
+      && /belongs to another free-pi account/i.test(result.error);
+    if (pinMismatch) {
+      if (conversationKey) clearAffinity(provider, conversationKey);
+      log.warn("FREEPI", `Conversation pinned to another account → trying the next one`);
+      excludeConnectionIds.add(credentials.connectionId);
+      lastError = result.error;
+      lastStatus = result.status;
+      lastHeaders = upstreamResponseHeaders(result.response?.headers);
+      if (Date.now() >= fallbackDeadlineMs) return result.response;
       continue;
     }
 
