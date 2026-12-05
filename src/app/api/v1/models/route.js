@@ -27,6 +27,23 @@ import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { capabilitiesFromServiceKind, getCapabilitiesForModel, aggregateComboCapabilities } from "open-sse/providers/capabilities.js";
 import { fetchSuggestedModelsServer, onlyFree } from "@/app/api/providers/suggested-models/filters.js";
 
+// Listing must answer, not wait on the network. Every live catalogue lookup is
+// raced against its own deadline; a stalled upstream loses, the static registry
+// table answers instead.
+const LIVE_RESOLVE_DEADLINE_MS = 6000;
+const COMPATIBLE_FETCH_DEADLINE_MS = 4000;
+const MODELS_BUILD_DEADLINE_MS = 10000;
+
+function withDeadline(promise, ms, fallback = null) {
+  let timer;
+  const deadline = new Promise((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+    if (typeof timer.unref === "function") timer.unref();
+  });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+}
+
+
 // Qoder shares one live resolver across intl (qoder) and CN (qoder-cn); the
 // credentials carry the provider id so qoderModels picks the right region's
 // catalog endpoint.
@@ -502,6 +519,52 @@ export async function buildModelsList(kindFilter, options = {}) {
       });
     }
   } else {
+    // Live catalogues are network calls. Resolve every provider's once, in
+    // parallel and behind a deadline, instead of awaiting them one by one inside
+    // the loop below: a single blackholed upstream used to hold the whole
+    // listing open (clients timed out before a single model was written).
+    const liveCatalogues = new Map();
+    // Compatible providers publish their own /models. There are often dozens of
+    // them, and a dead endpoint used to cost its full timeout *before* the next
+    // one started (20 unreachable hosts = minutes of empty listing). Fetch them
+    // all at once, behind one deadline.
+    const compatibleCatalogues = new Map();
+    if (!skipDynamicFetch) {
+      const compatPending = [...activeConnectionByProvider.entries()].filter(([pid, conn]) => {
+        const compatible = isOpenAICompatibleProvider(pid) || isAnthropicCompatibleProvider(pid);
+        if (!compatible) return false;
+        const enabled = conn?.providerSpecificData?.enabledModels;
+        return !(Array.isArray(enabled) && enabled.length > 0) && (PROVIDER_MODELS[PROVIDER_ID_TO_ALIAS[pid] || pid] || []).length === 0;
+      });
+      await Promise.all(
+        compatPending.map(async ([pid, conn]) => {
+          const ids = await withDeadline(fetchCompatibleModelIds(conn), COMPATIBLE_FETCH_DEADLINE_MS, []);
+          if (Array.isArray(ids) && ids.length) compatibleCatalogues.set(pid, ids);
+        }),
+      );
+    }
+    if (!skipDynamicFetch) {
+      const pending = [...activeConnectionByProvider.entries()].filter(([pid, conn]) => {
+        if (!LIVE_MODEL_RESOLVERS[pid] || !providerMatchesKinds(pid, kindFilter)) return false;
+        const enabled = conn?.providerSpecificData?.enabledModels;
+        return !(Array.isArray(enabled) && enabled.length > 0);
+      });
+      await Promise.all(
+        pending.map(async ([pid, conn]) => {
+          try {
+            const live = await withDeadline(
+              LIVE_MODEL_RESOLVERS[pid](conn),
+              LIVE_RESOLVE_DEADLINE_MS,
+              null,
+            );
+            if (live?.models?.length) liveCatalogues.set(pid, live);
+          } catch (err) {
+            console.log(`Live model fetch failed for ${pid}: ${err?.message || err}`);
+          }
+        }),
+      );
+    }
+
     for (const [providerId, conn] of activeConnectionByProvider.entries()) {
       if (!providerMatchesKinds(providerId, kindFilter)) continue;
 
@@ -542,17 +605,16 @@ export async function buildModelsList(kindFilter, options = {}) {
         : providerModels.map((model) => model.id);
 
       if (isCompatibleProvider && rawModelIds.length === 0 && !skipDynamicFetch) {
-        rawModelIds = await fetchCompatibleModelIds(conn);
+        // Pre-fetched above (concurrent, deadline-bounded); a dead host lists nothing.
+        const prefetched = compatibleCatalogues.get(providerId);
+        if (prefetched?.length) rawModelIds = prefetched;
       }
 
       // Config-driven live catalog override (e.g. Kiro returns dynamic
-      // -thinking/-agentic variants per account). On failure, fall back to
-      // whatever rawModelIds already holds.
-      const liveResolver = LIVE_MODEL_RESOLVERS[providerId];
-      if (liveResolver && !hasExplicitEnabledModels) {
-        try {
-          const live = await liveResolver(conn);
-          if (live?.models?.length) {
+      // -thinking/-agentic variants per account). Resolved up front; on failure
+      // (or deadline) we fall back to whatever rawModelIds already holds.
+      const live = liveCatalogues.get(providerId);
+      if (live?.models?.length) {
             rawModelIds = live.models.map((m) => m.id);
             liveModelKindById = new Map(
               live.models
@@ -569,10 +631,6 @@ export async function buildModelsList(kindFilter, options = {}) {
                 .filter((m) => m?.id && m.capabilities)
                 .map((m) => [m.id, m.capabilities])
             );
-          }
-        } catch (err) {
-          console.log(`Live model fetch failed for ${providerId}: ${err?.message || err}`);
-        }
       }
 
       const modelIds = rawModelIds
@@ -748,7 +806,8 @@ export async function buildModelsList(kindFilter, options = {}) {
   const liveFreeProviders = Object.entries(FREE_PROVIDERS).filter(
     ([, p]) => p.noAuth && !p.hidden && p.modelsFetcher
   );
-  const liveFreeLists = await Promise.all(
+  // skipDynamicFetch (recursive/static mode) must not touch the network at all.
+  const liveFreeLists = skipDynamicFetch ? [] : await Promise.all(
     liveFreeProviders.map(async ([id, p]) => {
       const live = await fetchSuggestedModelsServer(p.modelsFetcher);
       return [p.alias || id, live];
@@ -804,6 +863,15 @@ export async function OPTIONS() {
   });
 }
 
+/** Discovery call with a deadline: falls back to the static registry list. */
+export async function buildModelsListBounded(kindFilter, options = {}) {
+  return (await withDeadline(
+    buildModelsList(kindFilter, options),
+    MODELS_BUILD_DEADLINE_MS,
+    null,
+  )) ?? await buildModelsList(kindFilter, { ...options, skipDynamicFetch: true });
+}
+
 /**
  * GET /v1/models - OpenAI compatible models list (LLM/chat models only by default).
  * For other capabilities use /v1/models/{kind} (image, tts, stt, embedding, image-to-text, web).
@@ -851,7 +919,7 @@ export async function GET(request) {
 
     // Detect cross-instance recursive /models fetch (another 9router fetching our /models)
     const skipDynamicFetch = isInternal;
-    const data = await buildModelsList([LLM_KIND], { skipDynamicFetch, request });
+    const data = await buildModelsListBounded([LLM_KIND], { skipDynamicFetch, request });
     return Response.json({ object: "list", data }, {
       headers: { "Access-Control-Allow-Origin": "*" },
     });

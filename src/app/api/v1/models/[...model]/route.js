@@ -1,4 +1,4 @@
-import { buildModelsList } from "../route.js";
+import { buildModelsListBounded } from "../route.js";
 
 export const dynamic = "force-dynamic";
 
@@ -47,13 +47,13 @@ export async function GET(request, { params }) {
     const kindFilter = path.length === 1 ? KIND_SLUG_MAP[identifier] : null;
 
     if (kindFilter) {
-      const data = await buildModelsList(kindFilter, { request });
+      const data = await buildModelsListBounded(kindFilter, { request });
       return json({ object: "list", data });
     }
 
     // Match the same LLM catalog exposed by GET /v1/models. A catch-all
     // parameter is required because provider-prefixed IDs contain a slash.
-    const models = await buildModelsList([LLM_KIND], { request });
+    const models = await buildModelsListBounded([LLM_KIND], { request });
     const matchedModel = models.find((candidate) => candidate.id === identifier);
 
     if (!matchedModel) {
