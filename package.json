@@ -15,6 +15,8 @@
     "dev:bun": "bun --bun next dev --port 20127",
     "build:bun": "bun --bun next build",
     "start:bun": "bun ./.next/standalone/custom-server.js",
+    "models:check": "node scripts/syncProviderModels.mjs --check",
+    "models:sync": "node scripts/syncProviderModels.mjs --write",
     "cli:pack": "npm --prefix cli run pack:cli",
     "cli:publish": "npm --prefix cli run publish:cli"
   },
