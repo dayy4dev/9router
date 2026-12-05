@@ -12,6 +12,16 @@
 import { GeminiWebExecutor } from "./gemini-web.js";
 import { BaseExecutor } from "./base.js";
 import { errorResponse } from "../utils/error.js";
+import {
+  TOOL_MARKERS,
+  buildToolInstructions,
+  buildToolReminder,
+  emitToolCallChunks,
+  generateToolCallId,
+  hasTools,
+  parseToolCallReply,
+  selectableTools,
+} from "./webCookieToolBridge.js";
 
 const HYBRID_URL = process.env.GEMINI_FREE_URL || "https://leovandyz.web.id/api/chat/stream";
 const DEFAULT_MODEL = "gemini-3.1-flash-lite";
@@ -68,10 +78,14 @@ function imagesFromContent(content) {
 }
 
 // Split an OpenAI body into what the relay expects:
-// {messages, systemInstruction, webSearch, customModelId}
+// {messages, systemInstruction, webSearch, toolMode}
+// The relay only speaks plain text, so tool calls ride the prompt bridge in
+// webCookieToolBridge.js: assistant tool_calls and role:tool results are folded
+// into the transcript as text, and the reply is parsed back into tool_calls.
 function toUpstreamPayload(bodyObj) {
   const system = [];
   const messages = [];
+  const toolMode = hasTools(bodyObj);
 
   if (typeof bodyObj.prompt === "string" && bodyObj.prompt.trim()) {
     messages.push({ role: "user", content: bodyObj.prompt, attachments: [] });
@@ -80,6 +94,29 @@ function toUpstreamPayload(bodyObj) {
     const text = contentTypeToText(m?.content);
     if (m?.role === "system") {
       if (text.trim()) system.push(text.trim());
+      continue;
+    }
+    if (m?.role === "tool") {
+      if (text.trim()) {
+        const name = m?.name || "tool";
+        messages.push({
+          role: "user",
+          content: `${TOOL_MARKERS.result} ${name}: ${text} ${TOOL_MARKERS.result}`,
+          attachments: [],
+        });
+      }
+      continue;
+    }
+    if (m?.role === "assistant" && Array.isArray(m?.tool_calls) && m.tool_calls.length) {
+      const calls = m.tool_calls
+        .map((tc) => {
+          const fn = tc?.function || {};
+          let args = fn.arguments;
+          if (typeof args !== "string" || !args.trim()) args = "{}";
+          return `${TOOL_MARKERS.call} {"name": ${JSON.stringify(String(fn.name || ""))}, "arguments": ${args}} ${TOOL_MARKERS.call}`;
+        })
+        .join("\n");
+      messages.push({ role: "assistant", content: text ? `${text}\n${calls}` : calls, attachments: [] });
       continue;
     }
     const attachments = imagesFromContent(m?.content);
@@ -105,10 +142,11 @@ function toUpstreamPayload(bodyObj) {
         String(t?.type || t?.function?.name || "").includes("web_search")
       ));
 
-  return { messages, systemInstruction: system.join("\n\n"), webSearch };
+  return { messages, systemInstruction: system.join("\n\n"), webSearch, toolMode };
 }
 
-function sseStream(upstream, model, signal) {
+function sseStream(upstream, model, signal, options = {}) {
+  const { toolMode = false } = options;
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
   const id = `chatcmpl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -123,9 +161,29 @@ function sseStream(upstream, model, signal) {
       let roleSent = false;
       let text = "";
       let closed = false;
+      const ensureRole = () => {
+        if (roleSent) return;
+        roleSent = true;
+        chunk({ role: "assistant", content: "" });
+      };
       const finish = () => {
         if (closed) return;
         closed = true;
+        // A tool-mode reply is buffered: the fence has to be parsed before we
+        // know whether this turn is prose or a tool_calls delta.
+        if (toolMode) {
+          const { content, calls } = parseToolCallReply(text);
+          if (calls.length) {
+            emitToolCallChunks(chunk, ensureRole, calls);
+            controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+            controller.close();
+            return;
+          }
+          if (content) {
+            ensureRole();
+            chunk({ content });
+          }
+        }
         chunk({}, "stop");
         controller.enqueue(encoder.encode("data: [DONE]\n\n"));
         controller.close();
@@ -139,17 +197,13 @@ function sseStream(upstream, model, signal) {
           return;
         }
         if (msg.type === "chunk" && typeof msg.text === "string" && msg.text) {
-          if (!roleSent) {
-            roleSent = true;
-            chunk({ role: "assistant", content: "" });
-          }
           text += msg.text;
-          chunk({ content: msg.text });
-        } else if (msg.type === "error") {
-          if (!roleSent) {
-            roleSent = true;
-            chunk({ role: "assistant", content: "" });
+          if (!toolMode) {
+            ensureRole();
+            chunk({ content: msg.text });
           }
+        } else if (msg.type === "error") {
+          ensureRole();
           chunk({ content: `\n[upstream error] ${msg.message || "unknown"}` });
         } else if (msg.type === "done") {
           finish();
@@ -218,11 +272,27 @@ export class GeminiFreeExecutor extends BaseExecutor {
     const rawModel = String(model || bodyObj.model || DEFAULT_MODEL).replace(/^.*\//, "").trim();
     const wanted = PRESETS[rawModel] || rawModel;
     const upstreamModel = KNOWN.has(wanted) ? UPSTREAM_ALIAS[wanted] || wanted : DEFAULT_MODEL;
-    const { messages, systemInstruction, webSearch } = toUpstreamPayload(bodyObj);
+    const { messages, systemInstruction, webSearch, toolMode } = toUpstreamPayload(bodyObj);
     if (messages.length === 0) {
       return { response: errorResponse(400, "Gemini Free: empty messages"), url: HYBRID_URL, headers: {}, transformedBody: body };
     }
-    const system = [DEFAULT_SYSTEM[wanted], systemInstruction].filter(Boolean).join("\n\n");
+    const systemParts = [];
+    if (toolMode) {
+      // Schema block first, transcript in the middle, reminder anchored on the
+      // last user turn - the relay has no tool protocol of its own.
+      systemParts.push(buildToolInstructions(bodyObj, "marker"));
+    }
+    systemParts.push(DEFAULT_SYSTEM[wanted], systemInstruction);
+    const system = systemParts.filter(Boolean).join("\n\n");
+    if (toolMode) {
+      const { mode, forced } = selectableTools(bodyObj);
+      const reminder = buildToolReminder("marker", { mode, forced });
+      const last = messages[messages.length - 1];
+      messages[messages.length - 1] = {
+        ...last,
+        content: [last.content, reminder].filter(Boolean).join("\n\n"),
+      };
+    }
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 120000);
@@ -267,7 +337,7 @@ export class GeminiFreeExecutor extends BaseExecutor {
 
     if (stream) {
       return {
-        response: new Response(sseStream(resp, upstreamModel, controller), {
+        response: new Response(sseStream(resp, upstreamModel, controller, { toolMode }), {
           status: 200,
           headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" },
         }),
@@ -291,6 +361,43 @@ export class GeminiFreeExecutor extends BaseExecutor {
       }
     } catch {}
     clearTimeout(timer);
+
+    if (toolMode) {
+      const { content, calls } = parseToolCallReply(text);
+      if (calls.length) {
+        return {
+          response: new Response(
+            JSON.stringify({
+              id: `chatcmpl-${Date.now()}`,
+              object: "chat.completion",
+              created: Math.floor(Date.now() / 1000),
+              model: upstreamModel,
+              choices: [
+                {
+                  index: 0,
+                  message: {
+                    role: "assistant",
+                    content,
+                    tool_calls: calls.map((call) => ({
+                      id: generateToolCallId(),
+                      type: "function",
+                      function: { name: call.name, arguments: JSON.stringify(call.arguments ?? {}) },
+                    })),
+                  },
+                  finish_reason: "tool_calls",
+                },
+              ],
+              usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          ),
+          url: HYBRID_URL,
+          headers: {},
+          transformedBody: body,
+        };
+      }
+      text = content;
+    }
 
     return {
       response: new Response(
