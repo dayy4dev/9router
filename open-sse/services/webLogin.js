@@ -17,6 +17,7 @@ import { getWebLoginConfig } from "./webLoginConfig.js";
 import { getWritableDataDir } from "../utils/writableDataDir.js";
 import { pruneProfileCaches, formatBytes } from "./browserProfileCache.js";
 import { ensureChromiumExecutable } from "../executors/browserExecutableCheck.js";
+import { hasDisplay, hasXvfb } from "./virtualDisplay.js";
 
 const POLL_INTERVAL_MS = 1500;
 const LOGIN_TIMEOUT_MS = 300000;
@@ -196,6 +197,16 @@ async function runLogin(session, config) {
   if (!chromium) {
     throw new Error("playwright-core exposed no chromium — reinstall it in the runtime dir");
   }
+  // A headless server has no screen to log in on, and there is no point pulling
+  // ~437 MB of Chromium there: the user is at a different machine either way.
+  // Point at the paste path instead of downloading into a dead end.
+  if (process.platform === "linux" && !hasDisplay() && !hasXvfb()) {
+    throw new Error(
+      "This server has no display, so a login window cannot be shown. Paste the cookie instead, " +
+        "or install Xvfb and view it over VNC to log in remotely."
+    );
+  }
+
   // A host with no browser at all is common (fresh VM, minimal Windows). Fetch
   // Playwright's own Chromium once instead of dead-ending on "install Chrome".
   session.stage = "preparing";

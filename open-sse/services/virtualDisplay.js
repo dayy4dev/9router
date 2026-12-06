@@ -4,6 +4,8 @@
 // start one private Xvfb per process and hand its DISPLAY to Chromium. Hosts
 // that already have a display are left untouched.
 import { spawn as nodeSpawn } from "node:child_process";
+import { accessSync, constants } from "node:fs";
+import { delimiter, join } from "node:path";
 
 export const MISSING_DISPLAY_MESSAGE =
   "Missing X server or $DISPLAY: a headed browser needs a display. " +
@@ -23,6 +25,19 @@ let exitHookInstalled = false;
 
 export function hasDisplay(env = process.env) {
   return Boolean(env.DISPLAY || env.WAYLAND_DISPLAY);
+}
+
+/** True when an Xvfb binary is reachable, i.e. a headless host can still host a window. */
+export function hasXvfb(env = process.env) {
+  const dirs = String(env.PATH || "").split(delimiter).filter(Boolean);
+  return dirs.some((dir) => {
+    try {
+      accessSync(join(dir, "Xvfb"), constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
 }
 
 function startXvfb(spawn, timeoutMs) {
