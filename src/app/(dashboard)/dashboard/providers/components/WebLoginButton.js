@@ -127,6 +127,9 @@ export default function WebLoginButton({ providerId, onConnected, size = "sm" })
           setPhase("error");
           setMessage(data.error || translate("Login failed"));
         } else {
+          // A first run may download Chromium before any window appears; say so
+          // instead of sitting on "waiting for you to log in".
+          if (data.stageNote) setMessage(data.stageNote);
           setPhase((prev) => (prev === "opening" ? "waiting" : prev));
         }
       } catch {

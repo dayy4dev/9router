@@ -16,7 +16,7 @@ import { loadRuntimeDep } from "./lazyRuntime.js";
 import { getWebLoginConfig } from "./webLoginConfig.js";
 import { getWritableDataDir } from "../utils/writableDataDir.js";
 import { pruneProfileCaches, formatBytes } from "./browserProfileCache.js";
-import { resolveSystemChromeExecutable } from "../executors/browserExecutableCheck.js";
+import { ensureChromiumExecutable } from "../executors/browserExecutableCheck.js";
 
 const POLL_INTERVAL_MS = 1500;
 const LOGIN_TIMEOUT_MS = 300000;
@@ -196,10 +196,12 @@ async function runLogin(session, config) {
   if (!chromium) {
     throw new Error("playwright-core exposed no chromium — reinstall it in the runtime dir");
   }
-  const executablePath = resolveSystemChromeExecutable();
-  if (!executablePath) {
-    throw new Error("No Chrome/Chromium executable found — set CHROME_PATH or install Google Chrome");
-  }
+  // A host with no browser at all is common (fresh VM, minimal Windows). Fetch
+  // Playwright's own Chromium once instead of dead-ending on "install Chrome".
+  session.stage = "preparing";
+  const executablePath = await ensureChromiumExecutable((note) => {
+    session.stageNote = note;
+  });
   const dir = profileDir(session.profile);
   mkdirSync(dir, { recursive: true });
 

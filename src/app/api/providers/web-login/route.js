@@ -113,6 +113,8 @@ export async function GET(request) {
     connectionId: session.savedConnectionId || null,
     email: session.accountEmail || null,
     credentialPreview: session.credential ? `${session.credential.slice(0, 10)}…` : null,
+    // Long first-run steps (Chromium download) say what they are doing.
+    stageNote: session.stageNote || null,
   });
 }
 

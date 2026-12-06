@@ -20,7 +20,7 @@ const LAZY_DEP_VERSIONS = {
   "wreq-js": "^3.2.0",
 };
 
-function getRuntimeDir() {
+export function getRuntimeDir() {
   return path.join(getWritableDataDir(), "runtime");
 }
 
