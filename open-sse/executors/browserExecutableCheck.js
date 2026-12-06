@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 // Shared classification for browser-backed executors: distinguishes a missing Playwright
@@ -15,6 +15,46 @@ export function isMissingBrowserExecutable(message) {
     lower.includes("playwright install") ||
     (lower.includes("chromium") && lower.includes("download"))
   );
+}
+
+/**
+ * Chromium that the Playwright browser cache already holds. A host without
+ * Google Chrome installed still has one whenever any Playwright project ran
+ * `install chromium`, and reusing it avoids the ~360 MB download.
+ */
+function playwrightBundledChromium() {
+  const env = process.env;
+  const roots = [
+    env.LOCALAPPDATA ? join(env.LOCALAPPDATA, "ms-playwright") : null,
+    env.HOME ? join(env.HOME, ".cache", "ms-playwright") : null,
+    env.USERPROFILE ? join(env.USERPROFILE, "AppData", "Local", "ms-playwright") : null,
+  ].filter(Boolean);
+  const relPaths =
+    process.platform === "win32"
+      ? [join("chrome-win64", "chrome.exe"), join("chrome-win", "chrome.exe")]
+      : process.platform === "darwin"
+        ? [join("chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium")]
+        : [join("chrome-linux", "chrome")];
+
+  for (const root of roots) {
+    let dirs;
+    try {
+      dirs = readdirSync(root);
+    } catch {
+      continue;
+    }
+    // Newest build first: chromium-1248 > chromium-1100.
+    const builds = dirs
+      .filter((d) => d.startsWith("chromium-"))
+      .sort((a, b) => Number(b.split("-")[1] || 0) - Number(a.split("-")[1] || 0));
+    for (const build of builds) {
+      for (const rel of relPaths) {
+        const candidate = join(root, build, rel);
+        if (existsSync(candidate)) return candidate;
+      }
+    }
+  }
+  return null;
 }
 
 /**
@@ -35,7 +75,10 @@ export function resolveSystemChromeExecutable() {
     ...(env["PROGRAMFILES(X86)"] ? [join(env["PROGRAMFILES(X86)"], "Google", "Chrome", "Application", "chrome.exe")] : []),
     ...(env.LOCALAPPDATA ? [join(env.LOCALAPPDATA, "Google", "Chrome", "Application", "chrome.exe")] : []),
   ];
-  return candidates.find((candidate) => Boolean(candidate?.trim() && existsSync(candidate.trim()))) || null;
+  return (
+    candidates.find((candidate) => Boolean(candidate?.trim() && existsSync(candidate.trim()))) ||
+    playwrightBundledChromium()
+  );
 }
 
 /**

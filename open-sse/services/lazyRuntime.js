@@ -43,7 +43,7 @@ function isModuleMissing(error) {
   );
 }
 
-function npmInstall(pkg, version) {
+function npmInstall(pkg, version, extraArgs = []) {
   const cwd = getRuntimeDir();
   fs.mkdirSync(cwd, { recursive: true });
   // Anchor npm to the runtime dir so it can't adopt a parent package.json as install root.
@@ -52,7 +52,7 @@ function npmInstall(pkg, version) {
     fs.writeFileSync(manifest, JSON.stringify({ name: "9router-runtime", private: true }, null, 2));
   }
   const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-  const args = ["install", "--no-audit", "--no-fund", "--prefer-online", `${pkg}@${version}`];
+  const args = ["install", "--no-audit", "--no-fund", "--prefer-online", ...extraArgs, `${pkg}@${version}`];
   return new Promise((resolve) => {
     const child = spawn(npm, args, { cwd, stdio: ["ignore", "pipe", "pipe"], shell: process.platform === "win32", windowsHide: true });
     let stderr = "";
@@ -64,7 +64,14 @@ function npmInstall(pkg, version) {
 
 async function installIntoRuntime(pkg, version) {
   const dir = getRuntimeDir();
-  const res = await npmInstall(pkg, version);
+  let res = await npmInstall(pkg, version);
+  // npm >= 11.19 refuses a project-scoped install whose package carries install
+  // scripts unless they are allow-listed (EALLOWSCRIPTS). playwright-core needs
+  // no postinstall to launch a system Chrome, so retry without running scripts
+  // rather than demanding the user edit a manifest they do not own.
+  if (!res.ok && /EALLOWSCRIPTS|allow-scripts/i.test(res.stderr)) {
+    res = await npmInstall(pkg, version, ["--ignore-scripts"]);
+  }
   if (!res.ok) {
     const reason = (res.stderr.match(/npm ERR! ?(.+)/) || [])[1] || res.stderr.split("\n").filter(Boolean).pop() || "unknown npm error";
     throw new Error(
